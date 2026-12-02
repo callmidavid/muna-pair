@@ -14,6 +14,7 @@
   const envSnippet = document.getElementById('envSnippet');
   const copyBtn = document.getElementById('copyBtn');
   const againBtn = document.getElementById('againBtn');
+  const cancelBtn = document.getElementById('cancelBtn');
 
   const POLL_INTERVAL = 2000;
   const POLL_LIMIT = 150; // ~5 minutes
@@ -108,6 +109,7 @@
 
   async function poll() {
     if (!currentId) return;
+    const requestId = currentId;
     pollCount += 1;
     if (pollCount > POLL_LIMIT) {
       showError('The pairing request expired. Please start again.');
@@ -115,10 +117,11 @@
     }
 
     try {
-      const res = await fetch('/api/pair/' + encodeURIComponent(currentId), {
+      const res = await fetch('/api/pair/' + encodeURIComponent(requestId), {
         headers: { accept: 'application/json' },
         cache: 'no-store',
       });
+      if (currentId !== requestId) return;
       const data = await res.json().catch(function () { return {}; });
 
       if (!res.ok) {
@@ -126,6 +129,7 @@
         return;
       }
 
+      clearAlert();
       if (data.status === 'code') {
         showCode(data);
       } else if (data.status === 'saving') {
@@ -144,6 +148,7 @@
         progressText.textContent = 'Contacting WhatsApp…';
       }
     } catch (err) {
+      if (currentId !== requestId) return;
       showError('Lost connection to the pairing server. Check your network and try again.');
       return;
     }
@@ -226,6 +231,41 @@
     resetUI();
     phoneInput.value = '';
     phoneInput.focus();
+  });
+
+  cancelBtn.addEventListener('click', async function () {
+    if (!currentId) {
+      resetUI();
+      return;
+    }
+
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    cancelBtn.disabled = true;
+
+    try {
+      const res = await fetch('/api/pair/' + encodeURIComponent(currentId), {
+        method: 'DELETE',
+        headers: { accept: 'application/json' },
+      });
+      const data = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        showAlert(data.error || 'Could not cancel the pairing request.');
+        pollTimer = setTimeout(poll, POLL_INTERVAL);
+        return;
+      }
+
+      resetUI();
+      phoneInput.value = '';
+      phoneInput.focus();
+    } catch (err) {
+      showAlert('Could not reach the pairing server to cancel. The request will expire automatically.');
+      pollTimer = setTimeout(poll, POLL_INTERVAL);
+    } finally {
+      cancelBtn.disabled = false;
+    }
   });
 
   // Restore the last successful session so a refresh does not lose it.

@@ -44,6 +44,7 @@ Open the site, enter your number with country code (for example
 | `PORT` | `3000` | HTTP port |
 | `HOST` | `0.0.0.0` | Bind address |
 | `PUBLIC_URL` | `http://localhost:$PORT` | Public URL printed at startup |
+| `DATA_DIR` | `./data` | Directory for temporary auth state and saved sessions |
 | `SESSION_API_KEY` | `kordAi.key` | API key the bot must send as `?apikey=` |
 | `SESSION_TTL_MS` | 7 days | How long saved sessions are kept |
 | `PENDING_TTL_MS` | 15 minutes | How long an unfinished pairing is kept |
@@ -80,6 +81,7 @@ pairing server's public URL.
 GET  /api/health
 POST /api/pair                     { "phone": "2348012345678" }
 GET  /api/pair/:id                 pairing status
+DELETE /api/pair/:id               cancel an unfinished pairing
 GET  /api/files/fetchv2/:id?apikey=...   files consumed by the bot
 GET  /api/session/:id?apikey=...   session metadata (for operators)
 ```
@@ -104,16 +106,37 @@ GET  /api/session/:id?apikey=...   session metadata (for operators)
 - `data/tmp/<id>/` — temporary Baileys auth state while pairing.
 
 Both directories are created automatically and are ignored by git. Sessions
-older than `SESSION_TTL_MS` are pruned hourly.
+older than `SESSION_TTL_MS` are pruned hourly. The service restricts their
+directories to owner-only access and writes saved session files with owner-only
+permissions.
 
 Treat `data/sessions` as secrets: anyone with a saved session can act as the
 linked WhatsApp account.
 
 ## Deploying
 
-Run it behind HTTPS (a reverse proxy such as Caddy, Nginx, or a platform like
-Render/Railway). The bot needs a publicly reachable URL, so
-`http://localhost` will only work when both processes run on the same machine.
+### Deploy on Render
+
+1. Create a **Web Service** from this GitHub repository. Use `npm ci` as the
+   build command and `npm start` as the start command.
+2. Add a persistent disk mounted at `/var/data`, then set `DATA_DIR` to
+   `/var/data`. Without a persistent disk, saved sessions are lost when the
+   service restarts or redeploys. Render persistent disks require a paid
+   instance.
+3. Set `PUBLIC_URL` to the service's HTTPS URL and keep
+   `SESSION_API_KEY=kordAi.key` so the current Muna bot can download sessions.
+   The bot currently hardcodes this key in `core/sock.js`.
+4. Open the deployed site, pair your WhatsApp, and set these variables on the
+   Muna bot deployment:
+
+   ```text
+   SESSION_ID=kord_ai-<id-shown-by-the-pairing-site>
+   KORD_DASH_URL=https://<your-pairing-service>.onrender.com
+   ```
+
+The pairing service must be publicly reachable over HTTPS for the bot to fetch
+the saved session. Use a persistent volume for `DATA_DIR` on any hosting
+platform; local/container filesystems may be ephemeral.
 
 Keep the process alive with a process manager, for example:
 

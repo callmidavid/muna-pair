@@ -27,7 +27,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 const API_KEY = process.env.SESSION_API_KEY || 'kordAi.key';
 const PUBLIC_URL = (process.env.PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
 
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, 'data');
 const SESSIONS_DIR = path.join(DATA_DIR, 'sessions');
 const TMP_DIR = path.join(DATA_DIR, 'tmp');
 
@@ -71,10 +71,13 @@ function reasonText(statusCode) {
 }
 
 async function ensureDirs() {
+  await fsp.mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
+  await fsp.chmod(DATA_DIR, 0o700);
   await Promise.all([
-    fsp.mkdir(SESSIONS_DIR, { recursive: true }),
-    fsp.mkdir(TMP_DIR, { recursive: true }),
+    fsp.mkdir(SESSIONS_DIR, { recursive: true, mode: 0o700 }),
+    fsp.mkdir(TMP_DIR, { recursive: true, mode: 0o700 }),
   ]);
+  await Promise.all([fsp.chmod(SESSIONS_DIR, 0o700), fsp.chmod(TMP_DIR, 0o700)]);
 }
 
 // ---------------------------------------------------------------------------
@@ -134,7 +137,8 @@ async function readSessionFiles(dir) {
 
 async function saveSession(session) {
   const tmp = sessionPath(session.id) + '.tmp';
-  await fsp.writeFile(tmp, JSON.stringify(session));
+  await fsp.writeFile(tmp, JSON.stringify(session), { mode: 0o600 });
+  await fsp.chmod(tmp, 0o600);
   await fsp.rename(tmp, sessionPath(session.id));
 }
 
@@ -233,17 +237,23 @@ async function runPairing(entry) {
   let finished = false;
 
   const requestCode = async () => {
-    if (codeRequested || finished) return;
+    if (codeRequested || finished || entry.cancelled) return;
     codeRequested = true;
     try {
       const code = await sock.requestPairingCode(entry.phone);
-      if (finished) return;
+      if (finished || entry.cancelled) return;
       entry.code = String(code);
       entry.status = 'code';
+      clearTimeout(codeTimer);
+      clearTimeout(requestTimeout);
     } catch (err) {
       if (finished) return;
+      finished = true;
       entry.status = 'error';
       entry.error = 'Could not create a pairing code: ' + err.message;
+      clearTimeout(codeTimer);
+      clearTimeout(requestTimeout);
+      await disposeEntry(entry);
     }
   };
 
@@ -251,21 +261,23 @@ async function runPairing(entry) {
   // a QR first; others accept the request straight away. The timer is a
   // fallback for both.
   const codeTimer = setTimeout(() => {
-    if (entry.status === 'starting') requestCode();
+    if (!entry.cancelled && entry.status === 'starting') requestCode();
   }, 4000);
   if (codeTimer.unref) codeTimer.unref();
 
   const requestTimeout = setTimeout(() => {
-    if (entry.status === 'starting') {
+    if (!entry.cancelled && entry.status === 'starting') {
       entry.status = 'error';
       entry.error = 'Timed out while contacting WhatsApp. Please try again.';
       finished = true;
+      clearTimeout(codeTimer);
       disposeEntry(entry);
     }
   }, PAIR_REQUEST_TIMEOUT_MS);
   if (requestTimeout.unref) requestTimeout.unref();
 
   sock.ev.on('connection.update', async (update) => {
+    if (entry.cancelled) return;
     const { connection, lastDisconnect, qr } = update;
 
     if (qr && !codeRequested && !finished) requestCode();
@@ -293,13 +305,14 @@ async function runPairing(entry) {
           files,
         };
         await saveSession(session);
-        entry.files = files;
         entry.status = 'ready';
         entry.error = null;
         await removeTempDir(entry);
+        if (pending.get(entry.id) === entry) pending.delete(entry.id);
       } catch (err) {
         entry.status = 'error';
         entry.error = err.message;
+        await removeTempDir(entry);
       }
 
       // Never call logout here: that would invalidate the credentials we just
@@ -349,7 +362,7 @@ async function startPairing(rawPhone) {
     dir,
     createdAt: Date.now(),
     sock: null,
-    files: null,
+    cancelled: false,
   };
   pending.set(id, entry);
   scheduleCleanup(entry);
@@ -451,6 +464,19 @@ app.get('/api/pair/:id', (req, res) => {
     return;
   }
   res.json(publicEntry(entry));
+});
+
+app.delete('/api/pair/:id', async (req, res) => {
+  const entry = pending.get(req.params.id);
+  if (!entry) return res.status(404).json({ error: 'Pairing request not found.' });
+  if (entry.status === 'saving') {
+    return res.status(409).json({ error: 'The device is already linked. Please wait for the session to finish saving.' });
+  }
+
+  entry.cancelled = true;
+  pending.delete(entry.id);
+  await disposeEntry(entry);
+  res.status(204).end();
 });
 
 // The bot calls this endpoint.
