@@ -240,13 +240,16 @@ async function runPairing(entry) {
     if (codeRequested || finished || entry.cancelled) return;
     codeRequested = true;
     try {
+      // The "connecting" update can arrive while the WebSocket is still opening.
+      await sock.waitForSocketOpen();
+      if (finished || entry.cancelled) return;
       const code = await sock.requestPairingCode(entry.phone);
       if (finished || entry.cancelled) return;
       entry.code = String(code);
       entry.status = 'code';
       clearTimeout(requestTimeout);
     } catch (err) {
-      if (finished) return;
+      if (finished || entry.cancelled) return;
       finished = true;
       entry.status = 'error';
       entry.error = 'Could not create a pairing code: ' + err.message;
