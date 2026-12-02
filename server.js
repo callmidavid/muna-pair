@@ -240,9 +240,6 @@ async function runPairing(entry) {
     if (codeRequested || finished || entry.cancelled) return;
     codeRequested = true;
     try {
-      // The "connecting" update can arrive while the WebSocket is still opening.
-      await sock.waitForSocketOpen();
-      if (finished || entry.cancelled) return;
       const code = await sock.requestPairingCode(entry.phone);
       if (finished || entry.cancelled) return;
       entry.code = String(code);
@@ -274,9 +271,12 @@ async function runPairing(entry) {
 
   sock.ev.on('connection.update', async (update) => {
     if (entry.cancelled) return;
-    const { connection, lastDisconnect } = update;
+    const { connection, lastDisconnect, qr } = update;
 
-    if (connection === 'connecting' && !codeRequested && !finished) requestCode();
+    // Baileys emits its QR event only after the initial WhatsApp handshake.
+    // Requesting a pairing code on "connecting" sets creds.me too early, so
+    // Baileys sends a login payload instead of the required registration one.
+    if (qr && !codeRequested && !finished) requestCode();
 
     if (connection === 'open') {
       if (finished) return;
