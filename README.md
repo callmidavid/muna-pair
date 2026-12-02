@@ -13,8 +13,9 @@ session files it produces are exactly what the bot expects.
    pairing code.
 3. You approve the code in WhatsApp under **Linked devices → Link a device →
    Link with phone number**.
-4. When WhatsApp confirms the link, the server saves the auth files and shows a
-   session ID in the form `kord_ai-<id>`.
+4. When WhatsApp confirms the link, the server completes Baileys' required
+   reconnect, saves the auth files, shows a session ID in the form
+   `kord_ai-<id>`, and sends that ID to the linked account's own chat.
 5. The bot downloads the files from
    `GET /api/files/fetchv2/<id>?apikey=<key>` and writes them to
    `core/session`.
@@ -40,6 +41,10 @@ Open the site, enter your number with country code (for example
 If WhatsApp closes the connection before showing a code, check the service logs
 for the `[pairing] WhatsApp connection closed` entry. It includes the disconnect
 status and message to help identify network or WhatsApp-side failures.
+
+After you approve the pairing code, WhatsApp may close the first connection
+with status `515` (`restart required`). The service reconnects using the newly
+saved credentials before reporting success.
 
 ## Configuration
 

@@ -65,6 +65,8 @@ function reasonText(statusCode) {
       return 'Another login happened for this account. Please wait a moment and try again.';
     case 500:
       return 'WhatsApp returned a server error. Please try again shortly.';
+    case 515:
+      return 'WhatsApp linked the device but the connection restart did not finish. Please try pairing again.';
     default:
       return 'The connection closed before pairing finished. Please try again.';
   }
@@ -209,7 +211,7 @@ function scheduleCleanup(entry) {
 }
 
 async function runPairing(entry) {
-  const { makeWASocket, useMultiFileAuthState, Browsers, fetchLatestBaileysVersion } = await getBaileys();
+  const { makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion } = await getBaileys();
 
   const { state, saveCreds } = await useMultiFileAuthState(entry.dir);
 
@@ -220,7 +222,12 @@ async function runPairing(entry) {
     } catch {}
   }
 
-  const sock = makeWASocket({
+  let sock = null;
+  let codeRequested = false;
+  let finished = false;
+  let restartCount = 0;
+
+  const createSocket = () => makeWASocket({
     auth: state,
     version,
     printQRInTerminal: false,
@@ -229,19 +236,13 @@ async function runPairing(entry) {
     syncFullHistory: false,
     generateHighQualityLinkPreview: false,
   });
-  entry.sock = sock;
 
-  sock.ev.on('creds.update', saveCreds);
-
-  let codeRequested = false;
-  let finished = false;
-
-  const requestCode = async () => {
+  const requestCode = async (socket) => {
     if (codeRequested || finished || entry.cancelled) return;
     codeRequested = true;
     try {
-      const code = await sock.requestPairingCode(entry.phone);
-      if (finished || entry.cancelled) return;
+      const code = await socket.requestPairingCode(entry.phone);
+      if (finished || entry.cancelled || socket !== sock) return;
       entry.code = String(code);
       entry.status = 'code';
       clearTimeout(requestTimeout);
@@ -259,24 +260,14 @@ async function runPairing(entry) {
     }
   };
 
-  const requestTimeout = setTimeout(() => {
-    if (!entry.cancelled && entry.status === 'starting') {
-      entry.status = 'error';
-      entry.error = 'Timed out while contacting WhatsApp. Please try again.';
-      finished = true;
-      void disposeEntry(entry);
-    }
-  }, PAIR_REQUEST_TIMEOUT_MS);
-  if (requestTimeout.unref) requestTimeout.unref();
-
-  sock.ev.on('connection.update', async (update) => {
-    if (entry.cancelled) return;
+  const handleConnectionUpdate = async (socket, update) => {
+    if (entry.cancelled || socket !== sock) return;
     const { connection, lastDisconnect, qr } = update;
 
     // Baileys emits its QR event only after the initial WhatsApp handshake.
     // Requesting a pairing code on "connecting" sets creds.me too early, so
     // Baileys sends a login payload instead of the required registration one.
-    if (qr && !codeRequested && !finished) requestCode();
+    if (qr && !codeRequested && !finished) void requestCode(socket);
 
     if (connection === 'open') {
       if (finished) return;
@@ -284,10 +275,8 @@ async function runPairing(entry) {
       clearTimeout(requestTimeout);
       entry.status = 'saving';
 
-      // Give Baileys a moment to flush the final credentials/key files.
-      await sleep(1500);
-
       try {
+        await saveCreds();
         const files = await readSessionFiles(entry.dir);
         const creds = files['creds.json'];
         if (!creds || creds.registered !== true) {
@@ -302,6 +291,17 @@ async function runPairing(entry) {
         await saveSession(session);
         entry.status = 'ready';
         entry.error = null;
+        const sessionId = 'kord_ai-' + entry.id;
+        try {
+          await socket.sendMessage(`${entry.phone}@s.whatsapp.net`, {
+            text: `Muna is linked to your WhatsApp.\n\nSESSION_ID=${sessionId}\n\nKeep this ID private.`,
+          });
+        } catch (err) {
+          console.warn('[pairing] Could not send the session ID in WhatsApp', {
+            id: entry.id,
+            message: err.message,
+          });
+        }
         await removeTempDir(entry);
         if (pending.get(entry.id) === entry) pending.delete(entry.id);
       } catch (err) {
@@ -316,28 +316,79 @@ async function runPairing(entry) {
       return;
     }
 
-    if (connection === 'close') {
-      clearTimeout(requestTimeout);
-      if (finished || entry.status === 'ready' || entry.status === 'saving') return;
-      finished = true;
-      const statusCode = lastDisconnect && lastDisconnect.error && lastDisconnect.error.output
-        ? lastDisconnect.error.output.statusCode
-        : undefined;
-      const disconnectError = lastDisconnect && lastDisconnect.error;
-      console.warn('[pairing] WhatsApp connection closed', {
+    if (connection !== 'close') return;
+    clearTimeout(requestTimeout);
+    if (finished || entry.status === 'ready' || entry.status === 'saving') return;
+
+    const statusCode = lastDisconnect && lastDisconnect.error && lastDisconnect.error.output
+      ? lastDisconnect.error.output.statusCode
+      : undefined;
+    const disconnectError = lastDisconnect && lastDisconnect.error;
+
+    if (statusCode === (DisconnectReason && DisconnectReason.restartRequired || 515) &&
+      entry.code && restartCount < 2) {
+      restartCount += 1;
+      console.info('[pairing] WhatsApp requested a post-link reconnect', {
         id: entry.id,
-        statusCode: statusCode || null,
-        message: disconnectError && disconnectError.message,
+        attempt: restartCount,
       });
-      entry.status = 'error';
-      entry.error = reasonText(statusCode);
-      await removeTempDir(entry);
+      entry.status = 'restarting';
+
+      try {
+        await saveCreds();
+        await sleep(250);
+        if (entry.cancelled || finished || socket !== sock) return;
+        sock = createSocket();
+        entry.sock = sock;
+        attachSocket(sock);
+        return;
+      } catch (err) {
+        console.error('[pairing] Could not reconnect after device link', {
+          id: entry.id,
+          message: err.message,
+        });
+        entry.status = 'error';
+        entry.error = reasonText(statusCode);
+        await disposeEntry(entry);
+        return;
+      }
     }
-  });
+
+    finished = true;
+    console.warn('[pairing] WhatsApp connection closed', {
+      id: entry.id,
+      statusCode: statusCode || null,
+      message: disconnectError && disconnectError.message,
+    });
+    entry.status = 'error';
+    entry.error = reasonText(statusCode);
+    await removeTempDir(entry);
+  };
+
+  function attachSocket(socket) {
+    socket.ev.on('creds.update', saveCreds);
+    socket.ev.on('connection.update', (update) => {
+      void handleConnectionUpdate(socket, update);
+    });
+  }
+
+  const requestTimeout = setTimeout(() => {
+    if (!entry.cancelled && entry.status === 'starting') {
+      entry.status = 'error';
+      entry.error = 'Timed out while contacting WhatsApp. Please try again.';
+      finished = true;
+      void disposeEntry(entry);
+    }
+  }, PAIR_REQUEST_TIMEOUT_MS);
+  if (requestTimeout.unref) requestTimeout.unref();
+
+  sock = createSocket();
+  entry.sock = sock;
+  attachSocket(sock);
 
   // If already registered (should not happen for a fresh dir), save immediately.
   if (state.creds && state.creds.registered) {
-    requestCode();
+    void requestCode(sock);
   }
 }
 

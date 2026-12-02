@@ -82,6 +82,15 @@
     progressText.textContent = 'Linked. Saving your credentials…';
   }
 
+  function showRestarting(entry) {
+    form.hidden = true;
+    successPanel.hidden = true;
+    codePanel.hidden = false;
+    codeEl.textContent = formatCode(entry.code);
+    copyCodeBtn.disabled = !entry.code;
+    progressText.textContent = 'Code accepted. Finishing WhatsApp link…';
+  }
+
   function showSuccess(entry) {
     if (pollTimer) {
       clearTimeout(pollTimer);
@@ -137,6 +146,8 @@
         showCode(data);
       } else if (data.status === 'saving') {
         showSaving();
+      } else if (data.status === 'restarting') {
+        showRestarting(data);
       } else if (data.status === 'ready') {
         showSuccess(data);
         return;
