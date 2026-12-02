@@ -3,37 +3,33 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0b0d14" />
-  <title>Muna · WhatsApp Pairing</title>
+  <meta name="theme-color" content="#f5f5f2" />
+  <title>Link WhatsApp · Muna</title>
   <link rel="stylesheet" href="/style.css" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b0d14'/%3E%3Cpath d='M16 44V22l8 10 8-10v22' stroke='%235eead4' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M40 22v22m0 0 8-9m-8 9-8-9' stroke='%23a78bfa' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='10' fill='%23286c4b'/%3E%3Ctext x='24' y='32' text-anchor='middle' font-family='Arial,sans-serif' font-size='25' font-weight='700' fill='white'%3EM%3C/text%3E%3C/svg%3E" />
 </head>
 <body>
   <div class="page">
     <header class="site-header">
-      <div class="brand">
+      <a class="brand" href="/" aria-label="Muna home">
         <span class="brand-mark" aria-hidden="true">M</span>
-        <div>
-          <span class="brand-name">Muna</span>
-          <span class="brand-sub">WhatsApp pairing</span>
-        </div>
-      </div>
-      <a class="ghost-link" href="/api/health" target="_blank" rel="noreferrer">Server health</a>
+        <span class="brand-name">muna</span>
+      </a>
+      <span class="header-label">WhatsApp device link</span>
     </header>
 
     <main class="shell">
       <section class="intro">
-        <p class="eyebrow">Link a device</p>
-        <h1>Pair your WhatsApp<br /><span class="grad">in under a minute.</span></h1>
+        <h1>Link WhatsApp to Muna</h1>
         <p class="lede">
-          Enter your number, get an 8-digit code, and approve it from WhatsApp.
-          We will hand you a <code>SESSION_ID</code> the bot can use anywhere.
+          Enter the phone number on your WhatsApp account. Then copy the code
+          into WhatsApp to link Muna as a companion device.
         </p>
       </section>
 
       <section class="card" id="pairCard">
         <form id="pairForm" autocomplete="off" novalidate>
-          <label class="field-label" for="phone">Phone number</label>
+          <label class="field-label" for="phone">WhatsApp phone number</label>
           <div class="phone-field">
             <span class="phone-prefix">+</span>
             <input
@@ -47,7 +43,7 @@
               aria-describedby="phoneHelp"
             />
           </div>
-          <p class="help" id="phoneHelp">Include your country code. Spaces, dashes, and the leading + are fine.</p>
+          <p class="help" id="phoneHelp">Include your country code. For example: 234 801 234 5678.</p>
           <button class="primary-btn" id="submitBtn" type="submit">
             <span class="btn-label">Get pairing code</span>
             <span class="spinner" aria-hidden="true"></span>
@@ -57,11 +53,14 @@
         <div class="alert" id="alert" role="alert" hidden></div>
 
         <div class="code-panel" id="codePanel" hidden>
-          <p class="panel-label">Your pairing code</p>
-          <div class="code" id="pairingCode">····-····</div>
+          <p class="panel-label">Pairing code</p>
+          <div class="code-row">
+            <div class="code" id="pairingCode" aria-live="polite">····-····</div>
+            <button class="copy-btn code-copy-btn" id="copyCodeBtn" type="button" disabled>Copy code</button>
+          </div>
           <p class="panel-help">
-            Open WhatsApp → <strong>Linked devices</strong> → <strong>Link a device</strong> →
-            <strong>Link with phone number</strong>, then enter the code above.
+            In WhatsApp, open <strong>Linked devices → Link a device → Link with phone number</strong>,
+            then enter this code.
           </p>
           <div class="progress" id="progress">
             <span class="dot"></span>
@@ -83,29 +82,10 @@
         </div>
       </section>
 
-      <section class="steps" aria-label="How it works">
-        <article>
-          <span class="step-num">01</span>
-          <h3>Enter your number</h3>
-          <p>Use the phone number that is already signed in to WhatsApp.</p>
-        </article>
-        <article>
-          <span class="step-num">02</span>
-          <h3>Approve the code</h3>
-          <p>WhatsApp asks you to confirm the code in the Linked devices menu.</p>
-        </article>
-        <article>
-          <span class="step-num">03</span>
-          <h3>Copy your session</h3>
-          <p>We save the auth files and give you a reusable session ID.</p>
-        </article>
-      </section>
     </main>
 
     <footer class="site-footer">
-      <span>Muna pairing service</span>
-      <span class="sep">·</span>
-      <span>Credentials stay on this server</span>
+      Your linked session is stored on the pairing server. Keep its session ID private.
     </footer>
   </div>
 

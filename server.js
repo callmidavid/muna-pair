@@ -60,7 +60,7 @@ function reasonText(statusCode) {
     case 408:
       return 'The pairing request timed out. Please try again.';
     case 428:
-      return 'The connection was closed before pairing finished. Please try again.';
+      return 'WhatsApp closed the connection before it could issue a code. Please try again; if it keeps happening, check the pairing service logs.';
     case 440:
       return 'Another login happened for this account. Please wait a moment and try again.';
     case 500:
@@ -244,48 +244,40 @@ async function runPairing(entry) {
       if (finished || entry.cancelled) return;
       entry.code = String(code);
       entry.status = 'code';
-      clearTimeout(codeTimer);
       clearTimeout(requestTimeout);
     } catch (err) {
       if (finished) return;
       finished = true;
       entry.status = 'error';
       entry.error = 'Could not create a pairing code: ' + err.message;
-      clearTimeout(codeTimer);
       clearTimeout(requestTimeout);
+      console.warn('[pairing] Could not request WhatsApp pairing code', {
+        id: entry.id,
+        message: err.message,
+      });
       await disposeEntry(entry);
     }
   };
-
-  // Ask for the code as soon as the socket is ready. Some Baileys builds emit
-  // a QR first; others accept the request straight away. The timer is a
-  // fallback for both.
-  const codeTimer = setTimeout(() => {
-    if (!entry.cancelled && entry.status === 'starting') requestCode();
-  }, 4000);
-  if (codeTimer.unref) codeTimer.unref();
 
   const requestTimeout = setTimeout(() => {
     if (!entry.cancelled && entry.status === 'starting') {
       entry.status = 'error';
       entry.error = 'Timed out while contacting WhatsApp. Please try again.';
       finished = true;
-      clearTimeout(codeTimer);
-      disposeEntry(entry);
+      void disposeEntry(entry);
     }
   }, PAIR_REQUEST_TIMEOUT_MS);
   if (requestTimeout.unref) requestTimeout.unref();
 
   sock.ev.on('connection.update', async (update) => {
     if (entry.cancelled) return;
-    const { connection, lastDisconnect, qr } = update;
+    const { connection, lastDisconnect } = update;
 
-    if (qr && !codeRequested && !finished) requestCode();
+    if (connection === 'connecting' && !codeRequested && !finished) requestCode();
 
     if (connection === 'open') {
       if (finished) return;
       finished = true;
-      clearTimeout(codeTimer);
       clearTimeout(requestTimeout);
       entry.status = 'saving';
 
@@ -322,13 +314,18 @@ async function runPairing(entry) {
     }
 
     if (connection === 'close') {
-      clearTimeout(codeTimer);
       clearTimeout(requestTimeout);
       if (finished || entry.status === 'ready' || entry.status === 'saving') return;
       finished = true;
       const statusCode = lastDisconnect && lastDisconnect.error && lastDisconnect.error.output
         ? lastDisconnect.error.output.statusCode
         : undefined;
+      const disconnectError = lastDisconnect && lastDisconnect.error;
+      console.warn('[pairing] WhatsApp connection closed', {
+        id: entry.id,
+        statusCode: statusCode || null,
+        message: disconnectError && disconnectError.message,
+      });
       entry.status = 'error';
       entry.error = reasonText(statusCode);
       await removeTempDir(entry);
@@ -534,7 +531,6 @@ async function main() {
 
   app.listen(PORT, HOST, () => {
     console.log(`Muna pairing server listening on ${PUBLIC_URL}`);
-    console.log(`Session API key: ${API_KEY}`);
     console.log(`Point the bot at this server with KORD_DASH_URL=${PUBLIC_URL}`);
   });
 }

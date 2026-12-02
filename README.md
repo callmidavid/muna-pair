@@ -37,6 +37,10 @@ The server listens on `http://localhost:3000` by default.
 Open the site, enter your number with country code (for example
 `2348012345678`), and follow the pairing steps.
 
+If WhatsApp closes the connection before showing a code, check the service logs
+for the `[pairing] WhatsApp connection closed` entry. It includes the disconnect
+status and message to help identify network or WhatsApp-side failures.
+
 ## Configuration
 
 | Variable | Default | Purpose |

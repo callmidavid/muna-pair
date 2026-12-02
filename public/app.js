@@ -13,6 +13,7 @@
   const sessionEl = document.getElementById('sessionId');
   const envSnippet = document.getElementById('envSnippet');
   const copyBtn = document.getElementById('copyBtn');
+  const copyCodeBtn = document.getElementById('copyCodeBtn');
   const againBtn = document.getElementById('againBtn');
   const cancelBtn = document.getElementById('cancelBtn');
 
@@ -51,6 +52,7 @@
     codePanel.hidden = true;
     successPanel.hidden = true;
     codeEl.textContent = '····-····';
+    copyCodeBtn.disabled = true;
     form.hidden = false;
   }
 
@@ -69,6 +71,7 @@
     successPanel.hidden = true;
     codePanel.hidden = false;
     codeEl.textContent = formatCode(entry.code);
+    copyCodeBtn.disabled = !entry.code;
     progressText.textContent = 'Waiting for WhatsApp to confirm…';
   }
 
@@ -145,6 +148,7 @@
         form.hidden = true;
         codePanel.hidden = false;
         codeEl.textContent = '· · · ·';
+        copyCodeBtn.disabled = true;
         progressText.textContent = 'Contacting WhatsApp…';
       }
     } catch (err) {
@@ -171,6 +175,7 @@
     form.hidden = true;
     codePanel.hidden = false;
     codeEl.textContent = '· · · ·';
+    copyCodeBtn.disabled = true;
     progressText.textContent = 'Contacting WhatsApp…';
     successPanel.hidden = true;
 
@@ -200,8 +205,7 @@
     }
   });
 
-  copyBtn.addEventListener('click', async function () {
-    const value = sessionEl.textContent || '';
+  async function copyValue(button, value, fallbackMessage) {
     if (!value) return;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -210,21 +214,37 @@
         const area = document.createElement('textarea');
         area.value = value;
         area.style.position = 'fixed';
-        area.style.opacity = '0';
         document.body.appendChild(area);
-        area.select();
-        document.execCommand('copy');
-        document.body.removeChild(area);
+        let copied;
+        try {
+          area.focus();
+          area.select();
+          copied = document.execCommand('copy');
+        } finally {
+          document.body.removeChild(area);
+        }
+        if (!copied) throw new Error('Clipboard copy was rejected');
       }
-      copyBtn.textContent = 'Copied';
-      copyBtn.classList.add('copied');
+      const originalLabel = button.textContent;
+      button.textContent = 'Copied';
+      button.classList.add('copied');
       setTimeout(function () {
-        copyBtn.textContent = 'Copy';
-        copyBtn.classList.remove('copied');
+        button.textContent = originalLabel;
+        button.classList.remove('copied');
       }, 1800);
     } catch (_) {
-      showAlert('Copy failed. Select the session ID and copy it manually.');
+      showAlert(fallbackMessage);
     }
+  }
+
+  copyCodeBtn.addEventListener('click', function () {
+    const value = codeEl.textContent.replace(/-/g, '').trim();
+    return copyValue(copyCodeBtn, value, 'Could not copy the code. Select it and copy it manually.');
+  });
+
+  copyBtn.addEventListener('click', function () {
+    const value = sessionEl.textContent || '';
+    return copyValue(copyBtn, value, 'Could not copy the session ID. Select it and copy it manually.');
   });
 
   againBtn.addEventListener('click', function () {
